@@ -20,5 +20,9 @@
   },
   "include": [
     "**/*.ts"
+  ],
+  "exclude": [
+    "test",
+    "wdio.conf.mts"
   ]
 }

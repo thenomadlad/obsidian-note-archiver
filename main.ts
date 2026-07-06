@@ -6,7 +6,9 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	TAbstractFile,
 	TFile,
+	TFolder,
 	normalizePath,
 } from "obsidian";
 
@@ -94,7 +96,9 @@ export default class NoteArchiverPlugin extends Plugin {
 	onunload() {}
 
 	async archivePage(path: string) {
-		const targetFile = this.app.vault.getAbstractFileByPath(path) as TFile;
+		const targetFile = this.app.vault.getAbstractFileByPath(
+			path
+		) as TAbstractFile;
 		// get and create archive folder
 		let archiveFolder = this.settings.archiveFolderName;
 		if (this.settings.grouping === "NoGrouping") {
@@ -137,10 +141,69 @@ export default class NoteArchiverPlugin extends Plugin {
 			}
 		}
 
-		// move the file
-		await this.app.fileManager.renameFile(targetFile, newPath);
+		// move the file/folder, resolving any collision at the destination
+		const finalPath = await this.archiveInto(targetFile, newPath);
 
-		new Notice(`${path} moved to ${newPath}`);
+		new Notice(`${path} moved to ${finalPath}`);
+	}
+
+	// Move an item to destPath, resolving collisions: a folder merges into an
+	// existing folder (recursing on its children), a file gets an incrementing
+	// " N" suffix. Returns the path actually used.
+	async archiveInto(
+		item: TAbstractFile,
+		destPath: string
+	): Promise<string> {
+		const existing = this.app.vault.getAbstractFileByPath(destPath);
+
+		if (item instanceof TFolder) {
+			if (existing === null) {
+				await this.app.fileManager.renameFile(item, destPath);
+				return destPath;
+			}
+			if (existing instanceof TFolder) {
+				// merge: move each child into the existing folder
+				for (const child of [...item.children]) {
+					await this.archiveInto(
+						child,
+						normalizePath(`${destPath}/${child.name}`)
+					);
+				}
+				if (item.children.length === 0)
+					await this.app.fileManager.trashFile(item);
+				return destPath;
+			}
+			// a file already occupies the folder path: pick a free name
+			destPath = this.getUniquePath(destPath, false);
+			await this.app.fileManager.renameFile(item, destPath);
+			return destPath;
+		}
+
+		if (existing !== null) destPath = this.getUniquePath(destPath, true);
+		await this.app.fileManager.renameFile(item, destPath);
+		return destPath;
+	}
+
+	// Append " 1", " 2", ... before the extension until the path is free.
+	getUniquePath(destPath: string, hasExtension: boolean): string {
+		const dir = destPath.substring(0, destPath.lastIndexOf("/"));
+		let name = destPath.substring(destPath.lastIndexOf("/") + 1);
+		let ext = "";
+		if (hasExtension) {
+			const dot = name.lastIndexOf(".");
+			if (dot > 0) {
+				ext = name.substring(dot);
+				name = name.substring(0, dot);
+			}
+		}
+
+		let i = 1;
+		let candidate: string;
+		do {
+			candidate = normalizePath(`${dir}/${name} ${i}${ext}`);
+			i++;
+		} while (this.app.vault.getAbstractFileByPath(candidate) !== null);
+		return candidate;
 	}
 
 	async loadSettings() {
