@@ -67,6 +67,33 @@ export default class NoteArchiverPlugin extends Plugin {
 			})
 		);
 
+		// on right-clicking a multi-file selection
+		this.registerEvent(
+			this.app.workspace.on("files-menu", (menu, files) => {
+				const archivable = files.filter(
+					(file) =>
+						!file.path.startsWith(this.settings.archiveFolderName)
+				);
+
+				if (archivable.length === 0) {
+					return;
+				}
+
+				menu.addItem((item) => {
+					item.setTitle(`Archive ${archivable.length} files`)
+						.setIcon("archive")
+						.onClick(async () => {
+							const paths = archivable.map((file) => file.path);
+
+							// sequential on purpose: parallel moves race on creating the same archive folder
+							for (const path of paths) {
+								await this.archivePage(path);
+							}
+						});
+				});
+			})
+		);
+
 		// on clicking the 3-dots on the top right of an editor
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu, editor, view) => {
